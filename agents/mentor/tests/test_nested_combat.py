@@ -6,7 +6,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 from agents.mentor.combat import AFFLICTIONS, Unsupported, infer_enemy_moves
-from agents.mentor.nested_combat import align_choice, align_public_boundary, public_projection, resume_choice, search_indices
+from agents.mentor.nested_combat import align_choice, align_public_boundary, checked_snapshot, public_projection, resume_choice, search_indices
 from agents.mentor.policy import Mentor
 from agents.mentor.runtime import default_config
 
@@ -168,6 +168,14 @@ class ReplayContract(unittest.TestCase):
         source['deck']['hand'][0]['flags'] = []
         state = self.engine.state_from_dict(source)
         self.assertNotIn('sly', self.engine.state_to_dict(state)['deck']['hand'][0].get('flags', []))
+
+    def test_discard_flags_survive_the_wire_round_trip(self):
+        for field in ('flags', 'pile_flags'):
+            with self.subTest(field=field):
+                source = wire()
+                source['deck']['discard_pile'] = [card('HAZE', **{field: ['sly', 'retain_turn']})]
+                _, rebuilt = checked_snapshot(self.engine, source)
+                self.assertEqual(set(rebuilt['deck']['discard_pile'][0]['pile_flags']), {'sly', 'retain_turn'})
 
     def test_generated_candidate_cost_check_happens_before_choice_replacement(self):
         state = self.engine.state_from_dict(wire())

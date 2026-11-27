@@ -341,8 +341,10 @@ class PublicDrawHypotheses(unittest.TestCase):
         state = engine.state_from_dict(source)
         options = [dict(id=c['id'], upgraded=False, pile='draw', index=i)
                    for i, c in enumerate(source['deck']['draw_pile'][:2])]
-        state.open_injected_choice('add_from_random_draw_subset', options, 1, 1, False, True)
+        state.open_injected_choice('add_from_draw_by_type', options, 1, 1, False, True)
+        state.choice['random_draw_subset'] = True
         align_public_boundary(engine, state, [card(2), card(3)], 1, 1, False)
+        self.assertEqual(state.pending_choice()['kind'], 'add_from_random_draw_subset')
         self.assertEqual([c['index'] for c in state.pending_choice()['cards']], [1, 2])
         self.assertEqual(state.wire['deck'], source['deck'])
         with self.assertRaisesRegex(Unsupported, '属性が再生中'):
