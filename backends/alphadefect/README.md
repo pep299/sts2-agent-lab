@@ -35,3 +35,26 @@ VERSION=v0.113.1
 `verify-branch` は上流の自己検査を実行する。戦闘で局面を複製して複数の候補を試し、復元した観測とその後の進行を比較する。任意の戦闘局面を操作する場合も、[上流の局面複製の例](../../external/alphadefect/tools/clone/env_fork_demo.py)を使える。
 
 v0.114.0 を測る場合は `VERSION` と結果名を変え、対応するゲーム資産で準備・ビルドする。v0.113.1 の論文再現と v0.114.0 での測定には同じ公開重みと RV1 を使う。
+
+## 手動ランの記録と比較
+
+対象は v0.114.0 の Fool の単独・通常ラン。ゲームを新規開始する前に、まず記録 Mod と比較用ホストをビルドする。
+
+```bash
+VERSION=v0.114.0
+"$PY" "$RUN" --version "$VERSION" build-recorder
+"$PY" "$RUN" --version "$VERSION" build
+```
+
+Mac では、ビルド先 `local/alphadefect/recorder/v0.114.0/sts2-run-recorder/` の `sts2-run-recorder.dll` と `sts2-run-recorder.json` を、同じゲームビルドのアプリの `Contents/MacOS/mods/sts2-run-recorder/` に置く。ゲームの設定で Mod を有効にして起動し、ログの `[Agent Lab Recorder] ready` を確認する。
+
+通常どおりプレイすると、ゲームのユーザーデータディレクトリの `agent-lab-recordings/` にランごとのフォルダができる。起動時に `STS2_RUN_RECORDINGS` を指定すると保存先を変更できる。各フォルダには `decisions.jsonl` とゲームが保存した地点のセーブが入る。比較にはそのフォルダを渡す。
+
+```bash
+"$PY" "$RUN" --version "$VERSION" compare-human "$RECORDING" \
+  --output local/alphadefect/results/my-run-fight --first-difference --scope fight
+```
+
+`--first-difference --scope fight` は戦闘中の最初の判断差から、実際の一手と AlphaDefect の一手を起点に戦闘終了まで進める。両方とも二手目からは同じ公開重みで選ぶ。`--scope run` はラン終端まで進める。`--at N` は `report.json` の決定番号から分岐する。分岐指定を省くと記録した局面ごとの判断だけを比較する。金・遺物の受け取りも入力として再生し、方策は探索なしで評価する。
+
+`report.json` に照合できた決定、違った一手、分岐の終点が残る。再現条件や候補がずれた場合は、最初の不一致と直前までに確認できた決定が残る。部屋単位のセーブは再現調査用で、比較時は開幕から記録を再生する。ゲームを閉じて再開した後の区間には別の記録が作られる。

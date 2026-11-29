@@ -1,0 +1,10 @@
+{
+  "id": "sts2-run-recorder",
+  "name": "STS2 Agent Lab Run Recorder",
+  "author": "pep299",
+  "description": "Records local single-player run decisions and save points for offline AlphaDefect replay.",
+  "version": "0.1.0",
+  "has_pck": false,
+  "has_dll": true,
+  "affects_gameplay": false
+}
