@@ -12,3 +12,5 @@ nativeブリッジと共有投影は**独自保守**とし、上流HEADへの定
 ゲーム本体・資源・保存データはこのrepoのMIT許諾対象ではない。本プロジェクトはMega Critの公式製品・提携プロジェクトではない。
 
 `external/spire-mentor`は[Spire Mentor](https://github.com/tfriedel/spire-mentor)由来の[保守fork](https://github.com/pep299/spire-mentor)を固定commitで参照するsubmodule。ソース・配布学習済みネットワークのMIT許諾は同submoduleの`LICENSE`・`NOTICE`に従う。`agents/mentor`は標準Python拡張・モデルを利用する公開観測アダプター。更新時は固定commit・モデルSHA・回帰試験を揃えて変更する。
+
+`external/alphadefect`は[AlphaDefect-Public](https://github.com/hmty-CHEN/AlphaDefect-Public)を固定commitで参照するsubmodule。上流のコードと学習済み重みは同submoduleの`LICENSE`に従う。ゲーム由来のカタログ・語彙と第三者データの扱いは同submoduleの`NOTICE.md`を参照。

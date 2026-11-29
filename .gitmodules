@@ -1,3 +1,6 @@
 [submodule "external/spire-mentor"]
 	path = external/spire-mentor
 	url = https://github.com/pep299/spire-mentor.git
+[submodule "external/alphadefect"]
+	path = external/alphadefect
+	url = https://github.com/hmty-CHEN/AlphaDefect-Public.git

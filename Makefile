@@ -31,7 +31,10 @@ mentor-build:
 	cd $(MENTOR_SOURCE)/sts2-rs && CARGO_TARGET_DIR="$(MENTOR_TARGET)" PYO3_PYTHON="$(PYTHON)" "$(MENTOR_CARGO)" build -p sts2-py --lib --features pyo3/extension-module --locked --release $(MENTOR_CARGO_FLAGS)
 	cp "$(MENTOR_TARGET)/release/libsts2_rs.$(MENTOR_LIB_EXT)" local/mentor/sts2_rs.abi3.so
 
-.PHONY: transport-test
+.PHONY: alphadefect-deps transport-test
+
+alphadefect-deps:
+	git submodule update --init external/alphadefect
 
 transport-test:
 	$(PYTHON) -B -m unittest discover -s backends/common/tests
