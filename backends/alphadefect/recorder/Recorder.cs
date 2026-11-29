@@ -118,7 +118,7 @@ public static class Recorder
             character = state.Players[0].Character.Id.Entry, ascension = state.AscensionLevel,
             mode = state.GameMode.ToString(), custom = state.IsCustomGame,
             modifiers = state.Modifiers.Select(item => item.Id.Entry).ToArray(),
-            unlock = state.UnlockState.ToSerializable(), resumed
+            resumed
         });
         GD.Print($"[Agent Lab Recorder] {destination}");
     }

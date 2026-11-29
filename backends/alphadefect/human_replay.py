@@ -4,7 +4,6 @@ from collections import Counter
 from contextlib import contextmanager
 import hashlib
 import json
-import os
 from pathlib import Path
 import sys
 
@@ -261,7 +260,7 @@ def compare(engine, parse, policy, header, rows, args, report):
 
 
 @contextmanager
-def session(source, host, weights, engine_log, unlocks):
+def session(source, host, weights, engine_log):
     sys.path.insert(0, str(source / "tools"))
     sys.path.insert(0, str(source / "python"))
     from ability_test import load_net
@@ -274,16 +273,7 @@ def session(source, host, weights, engine_log, unlocks):
     network, checkpoint = load_net(str(weights))
     evaluator = make_evaluator(None, network, "cpu", policy_mode=MODE_RUN, strip_priv=True)
     with engine_log.open("wb") as log:
-        key = "STS2_REPLAY_UNLOCKS"
-        previous = os.environ.get(key)
-        os.environ[key] = json.dumps(unlocks, separators=(",", ":"))
-        try:
-            engine = _Process(host, log)
-        finally:
-            if previous is None:
-                os.environ.pop(key)
-            else:
-                os.environ[key] = previous
+        engine = _Process(host, log)
         try:
             yield engine, parse, evaluator.policy, checkpoint.get("version")
         finally:
@@ -306,7 +296,7 @@ def compare_human(args, source, host, weights, identity):
         "engine": identity, "policy": "greedy", "decisions": [],
     }
     try:
-        with session(source, host, weights, args.output / "engine.log", header["unlock"]) as (engine, parse, policy, version):
+        with session(source, host, weights, args.output / "engine.log") as (engine, parse, policy, version):
             report["policy_version"] = version
             compare(engine, parse, policy, header, rows, args, report)
         report["status"] = "complete" if "terminal" in report else "recorded_prefix"

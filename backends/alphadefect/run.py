@@ -19,7 +19,6 @@ LOCAL = REPO / "local/alphadefect"
 VERSIONS = ("v0.113.1", "v0.114.0")
 WEIGHTS = "fool_ema_v24181.pt"
 WEIGHTS_SHA256 = "6ea4fdc5fbb49cb61558f45269a3b2194b54b9dce5969662bc64745a0e99241d"
-REPLAY_PATCH = Path(__file__).with_name("replay-profile.patch")
 
 
 def sha256(path):
@@ -79,19 +78,6 @@ def run_upstream(source, dotnet, tool, arguments):
     runpy.run_path(str(tool), run_name="__main__")
 
 
-def replay_project(source, upstream, patch_hash):
-    parent = LOCAL / "replay-host-source"
-    parent.mkdir(parents=True, exist_ok=True)
-    target = parent / f"{upstream}-{patch_hash}"
-    if not target.is_dir():
-        with tempfile.TemporaryDirectory(dir=parent) as directory:
-            staged = Path(directory) / "engine"
-            shutil.copytree(source / "engine", staged, ignore=shutil.ignore_patterns("bin", "obj"))
-            subprocess.run(["patch", "-p1", "-i", str(REPLAY_PATCH)], cwd=staged, check=True)
-            staged.rename(target)
-    return target / "Sts2Headless/Sts2Headless.csproj"
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--version", default=VERSIONS[0], choices=VERSIONS)
@@ -136,8 +122,6 @@ def main():
         game_hash = sha256(game / "sts2.dll")
         upstream = subprocess.check_output(["git", "-C", UPSTREAM, "rev-parse", "HEAD"], text=True).strip()
         identity = {"upstream_commit": upstream, "game_version": args.version, "game_sha256": game_hash}
-        if args.version == "v0.114.0":
-            identity["replay_patch_sha256"] = sha256(REPLAY_PATCH)
         dotnet = find_dotnet(args.dotnet)
         os.environ.update(STS2_ENGINE="csharp", STS2_GAME_DIR=str(game), DOTNET_CLI_TELEMETRY_OPTOUT="1")
         stamp = engine / "identity.json"
@@ -153,8 +137,6 @@ def main():
             return
         if args.command == "build":
             stamp.unlink(missing_ok=True)
-            if "replay_patch_sha256" in identity:
-                project = replay_project(source, upstream, identity["replay_patch_sha256"])
             subprocess.run(
                 [dotnet, "build", project, "-c", "Release", "-o", engine,
                  f"-p:Sts2GameVersion={args.version}", f"-p:Sts2GameDir={game}"],
