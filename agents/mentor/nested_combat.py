@@ -11,7 +11,7 @@ PUBLIC_CARD_FIELDS = ('id', 'kind', 'upgraded', 'cost_override', 'base_damage', 
 
 def public_card(card, state=None):
     result = {k: card[k] for k in PUBLIC_CARD_FIELDS if k in card}
-    result['flags'] = sorted(card.get('flags') or [])
+    result['flags'] = sorted(set(card.get('flags') or ()) | set(card.get('pile_flags') or ()))
     costs = card.get('public_costs')
     if costs is not None:
         result['public_costs'] = costs
@@ -109,7 +109,8 @@ def align_choice(engine, state, offered_cards):
     piles = {'hand': 'hand', 'draw': 'draw_pile', 'discard': 'discard_pile',
              'exhaust': 'exhaust_pile', 'play': 'play_pile'}
     remaining = []
-    random_subset = choice['kind'] == 'add_from_random_draw_subset'
+    kind = 'add_from_random_draw_subset' if choice.get('random_draw_subset') else choice['kind']
+    random_subset = kind == 'add_from_random_draw_subset'
     options = choice['cards']
     if random_subset:
         if len(offered_cards) != len(options):
@@ -133,7 +134,7 @@ def align_choice(engine, state, offered_cards):
     if remaining and not random_subset:
         raise Unsupported('再生中の選択に公開されていない候補がある')
     if ordered != choice['cards']:
-        state.open_injected_choice(choice['kind'], ordered, choice['min_select'],
+        state.open_injected_choice(kind, ordered, choice['min_select'],
                                    choice['max_select'], choice['can_skip'], True)
 
 
