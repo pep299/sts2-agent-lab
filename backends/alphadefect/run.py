@@ -50,7 +50,7 @@ def prepare_mac(source, output, tool, version):
         shutil.copy2(metadata, staged)
         subprocess.run(
             [sys.executable, "-I", tool, resources / "Slay the Spire 2.pck", staged / "res",
-             "localization/eng/", "localization/zhs/", "localization/completion.json"],
+             "localization/eng/", "localization/jpn/", "localization/zhs/", "localization/completion.json"],
             check=True,
         )
         if not (staged / "res/localization/eng/cards.json").is_file():
@@ -78,6 +78,23 @@ def run_upstream(source, dotnet, tool, arguments):
     runpy.run_path(str(tool), run_name="__main__")
 
 
+def add_review_output(parser):
+    parser.add_argument("--page-size", type=int, choices=range(1, 13), default=6, metavar="1-12")
+    parser.add_argument("--format", choices=("text", "json"), default="text")
+    parser.add_argument("--language", choices=("jpn", "eng"), default="jpn")
+    parser.add_argument("--map", type=Path, help="現在の Act のマップを SVG に出力する")
+
+
+def map_coordinate(value):
+    try:
+        row, col = map(int, value.split(","))
+        if min(row, col) >= 0:
+            return row, col
+    except ValueError:
+        pass
+    raise argparse.ArgumentTypeError("座標は 行,列 の順で指定してください")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--version", default=VERSIONS[0], choices=VERSIONS)
@@ -93,6 +110,20 @@ def main():
     evaluate.add_argument("--device", default="cpu")
     evaluate.add_argument("--procs", type=int, default=1)
     commands.add_parser("verify-branch", help="Fool を含む戦闘で局面の複製と復元を検証する")
+    review = commands.add_parser("review", help="リプレイの指定階を復元して選択肢・取得結果・所持品を表示する")
+    review.add_argument("replay", type=Path, help="リプレイの .jsonl.gz ファイル")
+    review.add_argument("--floor", type=int, required=True)
+    review.add_argument("--act", type=int, choices=(1, 2, 3))
+    review.add_argument("--page", type=int, default=1)
+    add_review_output(review)
+    advance = commands.add_parser("advance", help="1マス進み、次の進路選択か終局で行動列を保存する")
+    start = advance.add_mutually_exclusive_group(required=True)
+    start.add_argument("replay", type=Path, nargs="?", help="復元元のリプレイ")
+    start.add_argument("--seed", help="新規ランの seed")
+    advance.add_argument("--at", type=int, help="復元元の進路判断番号。既定は保存した停止位置")
+    advance.add_argument("--to", type=map_coordinate, metavar="行,列", help="最初の移動先を指定する")
+    advance.add_argument("--out", type=Path, required=True, help="新しい .jsonl.gz の保存先")
+    add_review_output(advance)
     args = parser.parse_args()
 
     source = UPSTREAM if args.version == VERSIONS[0] else UPSTREAM / f"game-{args.version}"
@@ -133,6 +164,21 @@ def main():
         if args.command == "verify-branch":
             run_upstream(source, dotnet, source / "tools/clone/env_fork_demo.py",
                          ["--dll", dll, "--episodes", 2, "--nice", 0])
+            return
+        if args.command == "review":
+            sys.path.insert(0, str(source / "python"))
+            from review_run import review_run
+
+            review_run(args, source, game, dll, dotnet, identity)
+            return
+        if args.command == "advance":
+            weights = LOCAL / "weights" / WEIGHTS
+            if sha256(weights) != WEIGHTS_SHA256:
+                raise ValueError(f"公開重みの SHA-256 が一致しません: {weights}")
+            sys.path[:0] = [str(source / "python"), str(source / "tools/future")]
+            from advance_run import advance_run
+
+            advance_run(args, source, game, dll, dotnet, weights, identity | {"weights_sha256": WEIGHTS_SHA256})
             return
 
         seeds = UPSTREAM / "seeds/RV1.json"
