@@ -50,7 +50,7 @@ def prepare_mac(source, output, tool, version):
         shutil.copy2(metadata, staged)
         subprocess.run(
             [sys.executable, "-I", tool, resources / "Slay the Spire 2.pck", staged / "res",
-             "localization/eng/", "localization/zhs/", "localization/completion.json"],
+             "localization/eng/", "localization/jpn/", "localization/zhs/", "localization/completion.json"],
             check=True,
         )
         if not (staged / "res/localization/eng/cards.json").is_file():
@@ -60,12 +60,16 @@ def prepare_mac(source, output, tool, version):
 
 
 def find_dotnet(command):
-    if (path := shutil.which(command)) is None:
-        fallback = Path.home() / ".dotnet/dotnet"
-        if command != "dotnet" or not fallback.is_file():
-            raise FileNotFoundError(f".NET 9 SDK が見つかりません。--dotnet で指定してください: {command}")
+    if path := shutil.which(command):
+        return Path(path).absolute()
+    fallback = Path.home() / ".dotnet/dotnet"
+    if command == "dotnet" and fallback.is_file():
         return fallback.resolve()
-    return Path(path).absolute()
+    if command == "dotnet" and shutil.which("mise"):
+        installed = subprocess.run(["mise", "where", "dotnet@9"], capture_output=True, text=True)
+        if installed.returncode == 0 and (dotnet := Path(installed.stdout.strip()) / "dotnet").is_file():
+            return dotnet
+    raise FileNotFoundError(f".NET 9 SDK が見つかりません。--dotnet で指定してください: {command}")
 
 
 def run_upstream(source, dotnet, tool, arguments):
@@ -78,6 +82,22 @@ def run_upstream(source, dotnet, tool, arguments):
     runpy.run_path(str(tool), run_name="__main__")
 
 
+def add_review_output(parser):
+    parser.add_argument("--page-size", type=int, choices=range(1, 13), default=6, metavar="1-12")
+    parser.add_argument("--format", choices=("text", "json"), default="text")
+    parser.add_argument("--language", choices=("jpn", "eng"), default="jpn")
+
+
+def map_coordinate(value):
+    try:
+        row, col = map(int, value.split(","))
+        if min(row, col) >= 0:
+            return row, col
+    except ValueError:
+        pass
+    raise argparse.ArgumentTypeError("座標は 行,列 の順で指定してください")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--version", default=VERSIONS[0], choices=VERSIONS)
@@ -86,13 +106,49 @@ def main():
     prepare = commands.add_parser("prepare-mac", help="所有する Mac 版のゲーム資産を専用ディレクトリに準備する")
     prepare.add_argument("app", type=Path)
     commands.add_parser("build", help="指定版のホストをビルドする")
-    evaluate = commands.add_parser("evaluate", help="Fool の通常 A10 を公開 seed RV1 で実行する")
+    evaluate = commands.add_parser("evaluate", help="Fool A10 を公開 seed RV1 で実行する")
     evaluate.add_argument("name", help="結果ディレクトリ名")
     evaluate.add_argument("--runs", type=int, required=True)
     evaluate.add_argument("--sims", type=int, choices=(0, 32), default=0)
     evaluate.add_argument("--device", default="cpu")
     evaluate.add_argument("--procs", type=int, default=1)
+    evaluate.add_argument("--game-mode", choices=("standard", "dread"), default="standard",
+                          help="ゲームモード。固定した AlphaDefect ホストは Blitz を受け付けない")
     commands.add_parser("verify-branch", help="Fool を含む戦闘で局面の複製と復元を検証する")
+    review = commands.add_parser("review", help="リプレイの指定階を復元して選択肢・取得結果・所持品を表示する")
+    review.add_argument("replay", type=Path, help="リプレイの .jsonl.gz ファイル")
+    review.add_argument("--floor", type=int, required=True)
+    review.add_argument("--act", type=int, choices=(1, 2, 3))
+    review.add_argument("--page", type=int, default=1)
+    add_review_output(review)
+    viewer = commands.add_parser("viewer", help="リプレイを判断ごとに見られるチャット表示を生成する")
+    viewer.add_argument("replays", type=Path, nargs="+", help="比較するリプレイの .jsonl.gz ファイル")
+    viewer.add_argument("--out", type=Path, help="既定は現在の Codex タスクの視覚化ディレクトリ")
+    viewer.add_argument("--at", type=int, default=1, help="最初のリプレイで初期表示する判断番号")
+    viewer.add_argument("--language", choices=("jpn", "eng"), default="jpn")
+    viewer.add_argument("--compare", action="store_true", help="分岐とその元のランを切り替えて表示する")
+    advance = commands.add_parser("advance", help="1マス進み、次の進路選択か終局で行動列を保存する")
+    start = advance.add_mutually_exclusive_group(required=True)
+    start.add_argument("replay", type=Path, nargs="?", help="復元元のリプレイ")
+    start.add_argument("--seed", help="新規ランの seed")
+    advance.add_argument("--at", type=int, help="復元元の進路判断番号。既定は保存した停止位置")
+    advance.add_argument("--to", type=map_coordinate, metavar="行,列", help="最初の移動先を指定する")
+    advance.add_argument("--out", type=Path, required=True, help="新しい .jsonl.gz の保存先")
+    add_review_output(advance)
+    branch = commands.add_parser("branch", help="任意の判断を復元して確認、変更、または局所探索する")
+    branch.add_argument("replay", type=Path)
+    branch.add_argument("--at", type=int, help="元の判断番号。省略時は停止中の判断")
+    mode = branch.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--inspect", action="store_true", help="候補番号と現在の状態を JSON で表示する")
+    mode.add_argument("--choice", type=int, help="実行する候補番号。1 始まり")
+    mode.add_argument("--route", action="append", type=map_coordinate, metavar="行,列",
+                      help="進む座標。起点から連続するマスを指定順に適用する")
+    mode.add_argument("--search", type=int, metavar="SIMS", help="指定判断から現在の戦闘だけを探索する")
+    mode.add_argument("--next", action="store_true", help="起点からの判断をすべて AlphaDefect に任せる")
+    branch.add_argument("--until", choices=("next-route", "end"), default="end")
+    branch.add_argument("--show", action="store_true", help="変更前と変更後のチャット内ビューアーも出力する")
+    branch.add_argument("--label", help="比較欄に表示する短い介入内容。判断番号は自動で付く")
+    branch.add_argument("--language", choices=("jpn", "eng"), default="jpn")
     commands.add_parser("build-recorder", help="実機の手動ランを記録する Mod をビルドする")
     compare = commands.add_parser("compare-human", help="記録した手動ランを照合して AlphaDefect の判断を出す")
     compare.add_argument("recording", type=Path)
@@ -152,7 +208,39 @@ def main():
             run_upstream(source, dotnet, source / "tools/clone/env_fork_demo.py",
                          ["--dll", dll, "--episodes", 2, "--nice", 0])
             return
+        if args.command == "review":
+            sys.path.insert(0, str(source / "python"))
+            from review_run import review_run
+
+            review_run(args, source, game, dll, dotnet, identity)
+            return
+        if args.command == "viewer":
+            sys.path.insert(0, str(source / "python"))
+            from replay_viewer import replay_viewer
+
+            replay_viewer(args, source, game, dll, dotnet, identity)
+            return
+
         weights = LOCAL / "weights" / WEIGHTS
+        if args.command in ("advance", "branch"):
+            sys.path[:0] = [str(source / "python"), str(source / "tools/future")]
+            if args.command == "branch" and args.inspect:
+                from branch_run import inspect_branch
+
+                inspect_branch(args, source, game, dll, dotnet, identity)
+                return
+            if sha256(weights) != WEIGHTS_SHA256:
+                raise ValueError(f"公開重みの SHA-256 が一致しません: {weights}")
+            identity["weights_sha256"] = WEIGHTS_SHA256
+            if args.command == "branch":
+                from branch_run import branch_run
+
+                branch_run(args, source, game, dll, dotnet, weights, identity, LOCAL / "results" / "branches")
+                return
+            from advance_run import advance_run
+
+            advance_run(args, source, game, dll, dotnet, weights, identity)
+            return
         if args.command == "compare-human":
             if sha256(weights) != WEIGHTS_SHA256:
                 raise ValueError(f"公開重みの SHA-256 が一致しません: {weights}")
@@ -177,7 +265,7 @@ def main():
         output = LOCAL / "results" / args.name
         output.mkdir(parents=True, exist_ok=False)
         manifest = identity | {
-            "character": "FOOL", "mode": "standard", "ascension": 10,
+            "character": "FOOL", "mode": args.game_mode, "ascension": 10,
             "weights": WEIGHTS, "weights_sha256": WEIGHTS_SHA256,
             "seed_pool": seeds.name, "seed_pool_sha256": sha256(seeds), "runs": args.runs,
             "sims": args.sims, "rooms": "Boss,Elite", "device": args.device, "procs": args.procs,
@@ -186,7 +274,8 @@ def main():
         run_upstream(source, dotnet, source / "tools/future/run_search.py",
                      ["--character", "FOOL", "--seeds", seeds, "--runs", args.runs, "--ckpt", weights,
                       "--sims", args.sims, "--rooms", "Boss,Elite", "--device", args.device, "--procs", args.procs,
-                      "--dll", dll, "--out", output, "--replays", output / "replays"])
+                      "--dll", dll, "--out", output, "--replays", output / "replays",
+                      "--req-extra", json.dumps({"game_mode": args.game_mode})])
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         parser.exit(1, f"{error}\n")
 

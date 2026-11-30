@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+
+set -euo pipefail
+
+if [[ ${1:-} != --version || $# -lt 3 ]]; then
+    echo 'Usage: run --version GAME_VERSION viewer|review|branch ...' >&2
+    exit 2
+fi
+version=$2
+
+prepared() {
+    [[ -f "$1/backends/alphadefect/branch_run.py" &&
+       -x "$1/local/alphadefect/venv/bin/python3.12" &&
+       -f "$1/local/alphadefect/build/$version/identity.json" &&
+       -f "$1/local/alphadefect/game/$version/release_info.json" ]]
+}
+
+checkout=${ALPHADEFECT_LAB:-}
+if [[ -z "$checkout" ]]; then
+    current=$(git rev-parse --show-toplevel 2>/dev/null) || current=
+    if [[ -n "$current" ]] && prepared "$current"; then
+        checkout=$current
+    elif [[ -n "$current" ]]; then
+        while IFS= read -r -d '' record; do
+            [[ "$record" == 'worktree '* ]] || continue
+            candidate=${record#worktree }
+            prepared "$candidate" || continue
+            if [[ -n "$checkout" ]]; then
+                echo "準備済みの作業ツリーが複数あります。ALPHADEFECT_LAB で指定してください。" >&2
+                exit 1
+            fi
+            checkout=$candidate
+        done < <(git worktree list --porcelain -z)
+    fi
+fi
+
+if [[ -z "$checkout" ]] || ! prepared "$checkout"; then
+    echo "AlphaDefect $version の準備済みチェックアウトで実行するか、ALPHADEFECT_LAB に指定してください。" >&2
+    exit 1
+fi
+
+cd -- "$checkout"
+exec local/alphadefect/venv/bin/python3.12 -B backends/alphadefect/run.py "$@"
