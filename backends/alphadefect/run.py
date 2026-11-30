@@ -86,7 +86,6 @@ def add_review_output(parser):
     parser.add_argument("--page-size", type=int, choices=range(1, 13), default=6, metavar="1-12")
     parser.add_argument("--format", choices=("text", "json"), default="text")
     parser.add_argument("--language", choices=("jpn", "eng"), default="jpn")
-    parser.add_argument("--map", type=Path, help="現在の Act のマップを SVG に出力する")
 
 
 def map_coordinate(value):
@@ -107,12 +106,14 @@ def main():
     prepare = commands.add_parser("prepare-mac", help="所有する Mac 版のゲーム資産を専用ディレクトリに準備する")
     prepare.add_argument("app", type=Path)
     commands.add_parser("build", help="指定版のホストをビルドする")
-    evaluate = commands.add_parser("evaluate", help="Fool の通常 A10 を公開 seed RV1 で実行する")
+    evaluate = commands.add_parser("evaluate", help="Fool A10 を公開 seed RV1 で実行する")
     evaluate.add_argument("name", help="結果ディレクトリ名")
     evaluate.add_argument("--runs", type=int, required=True)
     evaluate.add_argument("--sims", type=int, choices=(0, 32), default=0)
     evaluate.add_argument("--device", default="cpu")
     evaluate.add_argument("--procs", type=int, default=1)
+    evaluate.add_argument("--game-mode", choices=("standard", "dread"), default="standard",
+                          help="ゲームモード。固定した AlphaDefect ホストは Blitz を受け付けない")
     commands.add_parser("verify-branch", help="Fool を含む戦闘で局面の複製と復元を検証する")
     review = commands.add_parser("review", help="リプレイの指定階を復元して選択肢・取得結果・所持品を表示する")
     review.add_argument("replay", type=Path, help="リプレイの .jsonl.gz ファイル")
@@ -264,7 +265,7 @@ def main():
         output = LOCAL / "results" / args.name
         output.mkdir(parents=True, exist_ok=False)
         manifest = identity | {
-            "character": "FOOL", "mode": "standard", "ascension": 10,
+            "character": "FOOL", "mode": args.game_mode, "ascension": 10,
             "weights": WEIGHTS, "weights_sha256": WEIGHTS_SHA256,
             "seed_pool": seeds.name, "seed_pool_sha256": sha256(seeds), "runs": args.runs,
             "sims": args.sims, "rooms": "Boss,Elite", "device": args.device, "procs": args.procs,
@@ -273,7 +274,8 @@ def main():
         run_upstream(source, dotnet, source / "tools/future/run_search.py",
                      ["--character", "FOOL", "--seeds", seeds, "--runs", args.runs, "--ckpt", weights,
                       "--sims", args.sims, "--rooms", "Boss,Elite", "--device", args.device, "--procs", args.procs,
-                      "--dll", dll, "--out", output, "--replays", output / "replays"])
+                      "--dll", dll, "--out", output, "--replays", output / "replays",
+                      "--req-extra", json.dumps({"game_mode": args.game_mode})])
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         parser.exit(1, f"{error}\n")
 

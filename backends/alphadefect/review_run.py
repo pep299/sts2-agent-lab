@@ -4,9 +4,9 @@ from collections import Counter, defaultdict, deque
 from dataclasses import dataclass
 import gzip
 import json
+from pathlib import Path
 import re
 import tempfile
-from xml.etree import ElementTree as ET
 
 import numpy as np
 from sts2env import env
@@ -130,13 +130,13 @@ def request(process, op, **fields):
     return process.recv()
 
 
-def reset_options(seed):
-    return dict(mode="run", character="FOOL", ascension=10, seed=seed, snapshots=True,
+def reset_options(seed, game_mode="standard"):
+    return dict(mode="run", game_mode=game_mode, character="FOOL", ascension=10, seed=seed, snapshots=True,
                 route_summary=True, loop_cut=True, stall_turns=20)
 
 
-def restore(process, seed, rows):
-    return env.parse(request(process, "reset", **reset_options(seed),
+def restore(process, seed, rows, game_mode="standard"):
+    return env.parse(request(process, "reset", **reset_options(seed, game_mode),
                              replay=[row["a"] for row in rows]))
 
 
@@ -278,6 +278,41 @@ def reward_options(process, names, observation, options, selected, before):
     return blocked, offers + blocked if choices[selected][0] == "leave" else []
 
 
+def unavailable_shop_items(names, row, observation):
+    if observation.decision != DecisionKind.SHOP:
+        return []
+    shop = row.get("shop")
+    if not shop and (observation.extra or {}).get("shop"):
+        shop = describe_observation(observation, 0, np.zeros(observation.num_actions)).get("shop")
+    if not shop:
+        return []
+    items = []
+    for kind, key, cost, stocked, affordable, upgrades, used in shop["it"]:
+        reasons = []
+        if used:
+            reasons.append("この店で利用済み")
+        elif not stocked:
+            reasons.append("売り切れ")
+        else:
+            if not affordable:
+                reasons.append(f"あと{cost - shop['g']}G")
+            if kind == 2 and shop["full"]:
+                reasons.append("ポーション枠満杯")
+        if not reasons:
+            continue
+        known = 0 <= key < len(names.vocab)
+        if kind == 0 and known:
+            label = card_name(names, names.vocab[key], upgrades)
+        elif kind == 3:
+            label = names("SHOP:CARD_REMOVAL")
+        elif known:
+            label = names(key)
+        else:
+            label = {0: "カード", 1: "レリック", 2: "ポーション"}.get(kind, "商品")
+        items.append(f"{label}（{cost}G · {'・'.join(reasons)}）")
+    return items
+
+
 def shown_reward_cards(names, observation, index, keys):
     labels = [card_name(names, "CARD." + key) for key in keys]
     reference = observation.cand_ints[index, 1]
@@ -340,6 +375,7 @@ def describe_frame(names, observation, row, before, index):
     return {
         "step": index + 1, "kind": DECISIONS[row["d"]], "selected": row["a"] + 1,
         "options": option_labels(names, row, observation),
+        "unavailable_shop": unavailable_shop_items(names, row, observation),
         "before": resources(names, before), "hand": hand, "enemies": enemies,
         "turn": row["g"][7] if observation.in_combat else None,
         "energy": row["g"][5] if observation.in_combat else None,
@@ -374,7 +410,7 @@ def capture(args, names, dll, header, rows, indices, pages):
     with tempfile.TemporaryFile() as log:
         process = env._Process(dll, log)
         try:
-            observation = restore(process, header["seed"], rows[:replay_start])
+            observation = restore(process, header["seed"], rows[:replay_start], header["game_mode"])
             before = player_state(process)
             arrival = []
             if preceding:
@@ -394,6 +430,7 @@ def capture(args, names, dll, header, rows, indices, pages):
             process.close()
     return {
         "seed": header["seed"], "checkpoint": header["version"], "game_version": args.version,
+        "game_mode": header["game_mode"],
         "win": header["win"], "last_floor": header["floor"], "floor": args.floor,
         "page": args.page, "pages": pages, "map": overview, "arrival": arrival, "decisions": details,
     }
@@ -407,13 +444,12 @@ def print_options(options, selected=None):
         print(f"  {marker} {i}. {option['label']} [{probability}]")
 
 
-def print_text(report, map_path, next_page=None):
+def print_text(report, next_page=None):
     layout = report["map"]
-    print(f"Fool A10 · {report['game_version']} · seed {report['seed']} · v{report['checkpoint']}")
+    game_mode = " · Dread" if report["game_mode"] == "dread" else ""
+    print(f"Fool A10{game_mode} · {report['game_version']} · seed {report['seed']} · v{report['checkpoint']}")
     print(f"Act {layout['act']} {layout['title']} · {report['floor']}階 · {report['page']}/{report['pages']}ページ")
     print("ボス " + " → ".join(layout["bosses"]))
-    if map_path:
-        print(f"マップ {map_path.resolve()}")
     if report["arrival"]:
         print("入室時 " + "／".join(report["arrival"]))
     previous = None
@@ -437,59 +473,13 @@ def print_text(report, map_path, next_page=None):
                                      ("（" + "・".join(enemy["intents"]) + "）" if enemy["intents"] else "")
                                      for enemy in step["enemies"]))
         print_options(step["options"], step["selected"])
-        for label, key in (("表示のみ", "unavailable_rewards"), ("見送り", "skipped_rewards"), ("結果", "changes")):
+        for label, key in (("購入不可", "unavailable_shop"), ("表示のみ", "unavailable_rewards"),
+                           ("見送り", "skipped_rewards"), ("結果", "changes")):
             if step[key]:
                 print(f"  {label} " + "／".join(step[key]))
     if report["page"] < report["pages"]:
         continuation = next_page or f"--page {report['page'] + 1}"
         print(f"\n続き {continuation}")
-
-
-def write_map(path, layout):
-    nodes = layout["nodes"]
-    positions = {(node["row"], node["col"]): node for node in nodes}
-    row_max = max(row for row, _ in positions)
-    col_max = max(col for _, col in positions)
-    width, height = max(350, 70 + col_max * 40), 92 + row_max * 28
-    svg = ET.Element("svg", xmlns="http://www.w3.org/2000/svg", viewBox=f"0 0 {width} {height}",
-                     width=str(width), height=str(height), role="img")
-    title = f"Act {layout['act']} {layout['title']} · " + " → ".join(layout["bosses"])
-    ET.SubElement(svg, "title").text = title
-    ET.SubElement(svg, "rect", width="100%", height="100%", fill="#faf8f3")
-    ET.SubElement(svg, "text", x="12", y="23", fill="#242b35", **{"font-size": "14"}).text = title
-    visited = [tuple(coord) for coord in layout["visited"]]
-    if layout["act"] == 1:
-        visited.insert(0, min(positions))
-    walked = set(zip(visited, visited[1:]))
-
-    def coords(row, col):
-        return 46 + 40 * col, 47 + 28 * (row_max - row)
-
-    for row, col in positions:
-        x, y = coords(row, col)
-        for child in positions[row, col]["children"]:
-            target = (row + 1, child)
-            end_x, end_y = coords(*target)
-            on_route = ((row, col), target) in walked
-            ET.SubElement(svg, "line", x1=str(x), y1=str(y), x2=str(end_x), y2=str(end_y),
-                          stroke="#20548c" if on_route else "#949fae", **{"stroke-width": "3" if on_route else "1.4"})
-    for (row, col), node in positions.items():
-        x, y = coords(row, col)
-        marker = ET.SubElement(svg, "g")
-        ET.SubElement(marker, "title").text = f"行{row}・列{col} {node['label']}"
-        current = bool(visited) and (row, col) == visited[-1]
-        ET.SubElement(marker, "circle", cx=str(x), cy=str(y), r="9", fill="#b7d7f5" if current else "#fefdfb",
-                      stroke="#20548c" if current else "#949fae")
-        ET.SubElement(marker, "text", x=str(x), y=str(y+4), fill="#242b35",
-                      **{"text-anchor": "middle", "font-size": "11"}).text = ROOMS.get(node["kind"], ("·", ""))[0]
-    for row in range(row_max + 1):
-        ET.SubElement(svg, "text", x="12", y=str(coords(row, 0)[1] + 4), fill="#425269",
-                      **{"font-size": "11"}).text = str(row)
-    for col in range(col_max + 1):
-        ET.SubElement(svg, "text", x=str(coords(0, col)[0]), y=str(height-18), fill="#425269",
-                      **{"text-anchor": "middle", "font-size": "11"}).text = str(col)
-    with path.open("xb") as output:
-        ET.ElementTree(svg).write(output, encoding="utf-8", xml_declaration=True)
 
 
 def load_replay(path, identity):
@@ -500,12 +490,56 @@ def load_replay(path, identity):
     manifest = path.parent.parent / "manifest.json"
     metadata_sources = [header.get("identity", {})]
     if path.parent.name == "replays" and manifest.is_file():
-        metadata_sources.append(json.loads(manifest.read_text(encoding="utf-8")))
+        manifest_data = json.loads(manifest.read_text(encoding="utf-8"))
+        metadata_sources.append(manifest_data)
+        if "mode" in manifest_data:
+            if header.setdefault("game_mode", manifest_data["mode"]) != manifest_data["mode"]:
+                raise ValueError("リプレイと manifest のゲームモードが一致しません")
+    if header.setdefault("game_mode", "standard") not in ("standard", "dread"):
+        raise ValueError("固定した AlphaDefect ホストが受け付けるゲームモードは standard と dread です")
     for metadata in metadata_sources:
         mismatch = [key for key in identity if key in metadata and identity[key] != metadata[key]]
         if mismatch:
             raise ValueError(f"リプレイと現在のビルドが一致しません: {', '.join(mismatch)}")
     return header, rows
+
+
+def is_original_run(header):
+    return (not header.get("parent") and header["win"] is not None
+            and header.get("source") == "run_search --replays"
+            and str(header.get("arm", "")).startswith("search:"))
+
+
+def replay_history(path, header, identity):
+    pending = []
+    seen = set()
+    while True:
+        path = path.resolve()
+        if path in seen:
+            raise ValueError("リプレイの分岐履歴が循環しています")
+        seen.add(path)
+        comparison = header.get("comparison", {})
+        if "interventions" in comparison:
+            base, history = Path(comparison["baseline"]), comparison["interventions"]
+            break
+        if not (parent := header.get("parent")):
+            base, history = path, []
+            break
+        if comparison.get("step"):
+            pending.append({"step": comparison["step"], "label": comparison["label"]})
+        elif header.get("source") == "lab branch":
+            match = re.fullmatch(r"(choice|route|search)-(\d+)\.jsonl\.gz", path.name)
+            if match:
+                kind, number = match.groups()
+                step = int(number)
+                description = {"choice": "一手変更", "route": "進路変更", "search": "戦闘探索"}[kind]
+                pending.append({"step": step, "label": f"#{step} {description}（旧記録）"})
+        path = Path(parent)
+        header, _ = load_replay(path, identity)
+    for item in reversed(pending):
+        if item not in history:
+            history = [previous for previous in history if previous["step"] < item["step"]] + [item]
+    return base, history
 
 
 def review_run(args, source, game, dll, dotnet, identity):
@@ -514,9 +548,7 @@ def review_run(args, source, game, dll, dotnet, identity):
     names = Names(game / "res/localization" / args.language, source / "engine/catalog")
     env.DOTNET = dotnet
     report = capture(args, names, dll, header, rows, indices, pages)
-    if args.map:
-        write_map(args.map, report["map"])
     if args.format == "json":
         print(json.dumps(report, ensure_ascii=False))
     else:
-        print_text(report, args.map)
+        print_text(report)

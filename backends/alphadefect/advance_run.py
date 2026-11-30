@@ -17,7 +17,7 @@ from sts2rl.replay import describe
 
 from review_run import (
     Names, describe_step, frame_signature, load_replay, option_labels, player_state,
-    print_options, print_text, recorded_map, resources, restore, verify_frame, write_map,
+    print_options, print_text, recorded_map, resources, restore, verify_frame,
 )
 
 
@@ -25,7 +25,7 @@ def resume_point(args, identity):
     if args.replay is None:
         if args.at is not None or not args.seed.strip():
             raise ValueError("新規ランは空でない --seed を指定してください。--at はリプレイの復元に使います")
-        return args.seed, None, [], None
+        return args.seed, "standard", None, [], None
     header, rows = load_replay(args.replay, identity)
     offset = len(rows) if args.at is None else args.at - 1
     if 0 <= offset < len(rows):
@@ -38,7 +38,7 @@ def resume_point(args, identity):
         raise ValueError(f"リプレイに判断 #{args.at} がありません")
     if frame["d"] != DecisionKind.MAP:
         raise ValueError(f"判断 #{offset + 1} は進路選択ではありません")
-    return header["seed"], header["version"], rows[:offset], frame
+    return header["seed"], header["game_mode"], header["version"], rows[:offset], frame
 
 
 def policy_row(runner, observation, target):
@@ -60,9 +60,9 @@ def route_action(row, target):
     return routes[target]
 
 
-def play_room(runner, names, seed, rows, initial, target):
+def play_room(runner, names, seed, game_mode, rows, initial, target):
     process = runner.real
-    observation = restore(process, seed, rows)
+    observation = restore(process, seed, rows, game_mode)
     if initial is not None:
         verify_frame(observation, initial, len(rows))
     before = player_state(process)
@@ -124,7 +124,7 @@ def print_advance(report, args):
     continuation = (f"review {replay} --act {room['map']['act']} --floor {room['floor']} "
                     f"--page-size {args.page_size} --language {args.language} --page 2")
     print()
-    print_text(room, None if new_act else args.map, continuation)
+    print_text(room, continuation)
     if stop is None:
         print("\n終局 " + ("勝利" if room["win"] else "敗北"))
     else:
@@ -133,20 +133,15 @@ def print_advance(report, args):
               f"HP {before['hp']}/{before['max_hp']} · {before['gold']}G")
         if new_act:
             print(f"Act {new_act['act']} {new_act['title']} · " + " → ".join(new_act["bosses"]))
-            if args.map:
-                print(f"マップ {args.map.resolve()}")
         print_options(stop["options"])
 
 
 def advance_run(args, source, game, dll, dotnet, weights, identity):
-    if args.out.exists() or (args.map and args.map.resolve() == args.out.resolve()):
+    if args.out.exists():
         raise ValueError("--out には新しいリプレイファイルを指定してください")
-    for destination in (args.out, args.map):
-        if destination and not destination.parent.is_dir():
-            raise ValueError(f"保存先のディレクトリが見つかりません: {destination.parent}")
-    if args.map and args.map.exists():
-        raise ValueError("--map には新しいファイルを指定してください")
-    seed, checkpoint, rows, initial = resume_point(args, identity)
+    if not args.out.parent.is_dir():
+        raise ValueError(f"保存先のディレクトリが見つかりません: {args.out.parent}")
+    seed, game_mode, checkpoint, rows, initial = resume_point(args, identity)
     names = Names(game / "res/localization" / args.language, source / "engine/catalog")
     env.DOTNET = dotnet
     with tempfile.TemporaryDirectory() as scratch:
@@ -161,22 +156,20 @@ def advance_run(args, source, game, dll, dotnet, weights, identity):
             if checkpoint is not None and checkpoint != runner.version:
                 raise ValueError(f"リプレイの重み v{checkpoint} が実行する重み v{runner.version} と一致しません")
             stop, movement, floor, layout, details, pending, next_stop = play_room(
-                runner, names, seed, rows, initial, args.to)
+                runner, names, seed, game_mode, rows, initial, args.to)
         except env.EngineError as error:
             raise ValueError(f"AlphaDefect が進行に失敗しました: {error}") from error
         finally:
             runner.close()
     won = stop.victory if stop.done else None
     header = {
-        "seed": seed, "version": runner.version, "identity": identity, "steps": len(rows),
+        "seed": seed, "game_mode": game_mode, "version": runner.version, "identity": identity, "steps": len(rows),
         "floor": int(stop.floor), "act": int(stop.act), "win": won, "pending": pending,
         "source": "lab advance", "parent": str(args.replay.resolve()) if args.replay else None,
     }
     save_replay(args.out, header, rows)
-    if args.map:
-        write_map(args.map, (next_stop or {}).get("map", layout))
     room = {
-        "seed": seed, "checkpoint": runner.version, "game_version": args.version,
+        "seed": seed, "checkpoint": runner.version, "game_version": args.version, "game_mode": game_mode,
         "win": won, "last_floor": int(stop.floor), "floor": floor, "map": layout,
         "page": 1, "pages": max(1, (len(details) + args.page_size - 1) // args.page_size),
         "arrival": movement["changes"], "decisions": details[:args.page_size],

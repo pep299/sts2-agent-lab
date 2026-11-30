@@ -79,15 +79,29 @@
         <thead><tr><th scope="col">候補</th><th scope="col">合法な行動</th><th scope="col" class="text-end">方策確率</th></tr></thead>
         <tbody data-options></tbody>
       </table>
+      <section aria-label="購入不可の商品" data-shop-panel hidden>
+        <p>購入不可の商品</p>
+        <ul data-shop-unavailable></ul>
+      </section>
       <p class="text-small text-muted">確率はリプレイに保存された上位候補のみ表示。</p>
     </section>
   </div>
   <script type="application/json" data-review-json>__ALPHADEFECT_VIEWER_DATA__</script>
   <script>
-    (() => {
+    (async () => {
       const root = document.getElementById("alphadefect-replay-viewer");
       const pick = key => root.querySelector("[data-" + key + "]");
-      const {runs, words, gameVersion, roomNames} = JSON.parse(pick("review-json").textContent);
+      let payload = JSON.parse(pick("review-json").textContent);
+      if (payload.gzip) {
+        if (typeof DecompressionStream !== "function") {
+          root.textContent = "この表示環境では圧縮されたリプレイを開けません。";
+          return;
+        }
+        const bytes = Uint8Array.from(atob(payload.gzip), value => value.charCodeAt(0));
+        const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"));
+        payload = await new Response(stream).json();
+      }
+      const {runs, words, gameVersion, roomNames} = payload;
       pick("heading").textContent = "Fool A10 · " + gameVersion;
       const routeBox = pick("route");
       routeBox.replaceChildren(...runs.map((run, i) => new Option(run.routeLabel, String(i))));
@@ -136,7 +150,7 @@
             starts[step.act] = dest;
           }
         }
-        pick("run").textContent = "seed " + data.seed + " · v" + data.checkpoint + " · 全" +
+        pick("run").textContent = (data.gameMode === "dread" ? "Dread · " : "") + "seed " + data.seed + " · v" + data.checkpoint + " · 全" +
           data.recordedSteps + "手 · " + data.lastFloor + "階で" + data.outcome;
       }
 
@@ -293,6 +307,7 @@
           return row;
         });
         pick("options").replaceChildren(...candidates);
+        showList("shop-panel", "shop-unavailable", labels(step.shopUnavailable));
         drawMap();
       }
 

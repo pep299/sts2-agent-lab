@@ -1,6 +1,8 @@
 """復盤データを Codex で表示できるリプレイビューアーにまとめる。"""
 
+from base64 import b64encode
 from datetime import UTC, datetime
+import gzip
 import json
 import os
 from pathlib import Path
@@ -14,8 +16,8 @@ from sts2env.protocol import ActionKind
 from sts2rl.replay import describe
 
 from review_run import (
-    ROOMS, Names, describe_frame, describe_step, load_replay, player_state,
-    recorded_map, request, restore, verify_frame,
+    ROOMS, Names, describe_frame, describe_step, is_original_run, load_replay, player_state,
+    recorded_map, replay_history, request, restore, verify_frame,
 )
 
 
@@ -45,7 +47,8 @@ def pack_step(row, detail, intern, loadouts, gear_indices):
                                   + (f"・ブロック{enemy['block']}" if enemy["block"] else "")
                                   + ("（" + "・".join(enemy["intents"]) + "）" if enemy["intents"] else ""))
                            for enemy in detail["enemies"]]
-    for field, output in (("changes", "results"), ("unavailable_rewards", "unavailable"), ("skipped_rewards", "skipped")):
+    for field, output in (("changes", "results"), ("unavailable_rewards", "unavailable"),
+                          ("skipped_rewards", "skipped"), ("unavailable_shop", "shopUnavailable")):
         if detail.get(field):
             step[output] = [intern(value) for value in detail[field]]
     neighbors = [candidate[1][3] for candidate in row["c"] if candidate[0] == ActionKind.MAP_MOVE]
@@ -62,7 +65,7 @@ def capture_run(process, names, header, rows, intern):
     maps, steps, loadouts = [], [], []
     gear_indices, rooms = {}, {}
     chest = []
-    observation = restore(process, header["seed"], ())
+    observation = restore(process, header["seed"], (), header["game_mode"])
     before = player_state(process)
     has_pending = header.get("pending") is not None
     for index in range(len(rows) + int(has_pending)):
@@ -150,12 +153,18 @@ def replay_viewer(args, source, game, dll, dotnet, identity):
         if len(args.replays) != 1:
             raise ValueError("--compare には比較したい分岐のリプレイを1本指定してください")
         header, rows = load_replay(args.replays[0], identity)
-        if not (comparison := header.get("comparison")):
+        if not header.get("parent"):
             raise ValueError("元のランが記録された分岐のリプレイを指定してください")
-        baseline, baseline_rows = load_replay(Path(comparison["baseline"]), identity)
-        if baseline["seed"] != header["seed"]:
-            raise ValueError("元のランと分岐の seed が一致しません")
-        records = ((baseline, baseline_rows, "元のラン"), (header, rows, comparison["label"]))
+        path, history = replay_history(args.replays[0], header, identity)
+        baseline, baseline_rows = load_replay(path, identity)
+        if any(baseline[key] != header[key] for key in ("seed", "version", "game_mode")):
+            raise ValueError("元のランと分岐の seed・重み・ゲームモードが一致しません")
+        baseline_name = baseline.get("arm") or path.name.removesuffix(".jsonl.gz")
+        baseline_label = "元のラン" if is_original_run(baseline) else f"比較起点 · {baseline_name}"
+        branch_label = " / ".join(item["label"] for item in history)
+        if not branch_label:
+            branch_label = header.get("comparison", {}).get("label") or args.replays[0].name.removesuffix(".jsonl.gz")
+        records = ((baseline, baseline_rows, baseline_label), (header, rows, branch_label))
     else:
         def recordings():
             for path in args.replays:
@@ -172,7 +181,7 @@ def replay_viewer(args, source, game, dll, dotnet, identity):
             for header, rows, label in records:
                 run = capture_run(process, names, header, rows, intern)
                 outcome = "停止中" if header["win"] is None else "勝利" if header["win"] else "敗北"
-                run.update(seed=header["seed"], checkpoint=header["version"], routeLabel=label,
+                run.update(seed=header["seed"], checkpoint=header["version"], gameMode=header["game_mode"], routeLabel=label,
                            lastFloor=header["floor"], outcome=outcome, recordedSteps=len(rows),
                            startAt=args.at - 1 if not runs else 0)
                 if not 0 <= run["startAt"] < len(run["steps"]):
@@ -190,7 +199,10 @@ def replay_viewer(args, source, game, dll, dotnet, identity):
     template = Path(__file__).with_suffix(".html").read_text(encoding="utf-8")
     html = template.replace("__ALPHADEFECT_VIEWER_DATA__", data)
     if len(html.encode()) >= 1_000_000:
-        raise ValueError("チャット表示の1 MB上限を超えました。比較するリプレイを減らしてください")
+        packed = b64encode(gzip.compress(data.encode())).decode("ascii")
+        html = template.replace("__ALPHADEFECT_VIEWER_DATA__", json.dumps({"gzip": packed}))
+        if len(html.encode()) >= 1_000_000:
+            raise ValueError("圧縮後も Lab のチャット表示上限（1 MB）を超えました。比較するリプレイを減らしてください")
     with output_path.open("x", encoding="utf-8") as output:
         output.write(html)
     print("visualize" + json.dumps({"path": str(output_path.resolve())}, ensure_ascii=False, separators=(",", ":")) + "")

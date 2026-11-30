@@ -16,8 +16,8 @@ from sts2rl.replay import describe
 
 from replay_viewer import replay_viewer
 from review_run import (
-    Names, describe_frame, frame_signature, load_replay, option_labels, player_state,
-    recorded_map, request, reset_options, resources, restore, reward_options, verify_frame,
+    Names, describe_frame, frame_signature, is_original_run, load_replay, option_labels, player_state,
+    recorded_map, replay_history, request, reset_options, resources, restore, reward_options, verify_frame,
 )
 
 
@@ -43,7 +43,7 @@ def inspect_branch(args, source, game, dll, dotnet, identity):
     with tempfile.TemporaryFile() as log:
         process = env._Process(dll, log)
         try:
-            observation = restore(process, header["seed"], rows)
+            observation = restore(process, header["seed"], rows, header["game_mode"])
             verify_frame(observation, frame, len(rows))
             before = player_state(process)
             row = frame if "a" in frame else describe(observation, 0, np.zeros(observation.num_actions))
@@ -54,7 +54,8 @@ def inspect_branch(args, source, game, dll, dotnet, identity):
                 detail["selected"] = None
             for number, option in enumerate(detail["options"], 1):
                 option["number"] = number
-            detail.update(act=int(observation.act) + 1, floor=int(observation.floor), in_combat=bool(observation.in_combat))
+            detail.update(act=int(observation.act) + 1, floor=int(observation.floor),
+                          in_combat=bool(observation.in_combat), game_mode=header["game_mode"])
             if observation.decision == DecisionKind.MAP:
                 detail["map"] = recorded_map(process, names, int(observation.act), rows)
         except env.EngineError as error:
@@ -75,11 +76,12 @@ def search_context(process, observation):
     return {"boss3_first": first_boss, "floor0": floor}, (act == 2 and encounter.get("room") == "Boss" and not first_boss)
 
 
-def play_branch(args, runner, names, seed, rows, frame, settings, mode_run):
+def play_branch(args, runner, names, header, rows, frame, settings, mode_run):
     from advance_run import route_action
 
     process = runner.real
-    observation = restore(process, seed, rows)
+    seed, game_mode = header["seed"], header["game_mode"]
+    observation = restore(process, seed, rows, game_mode)
     start = len(rows)
     verify_frame(observation, frame, start)
     if args.route and observation.decision != DecisionKind.MAP:
@@ -98,7 +100,7 @@ def play_branch(args, runner, names, seed, rows, frame, settings, mode_run):
                           + reward["act3_boss_reward"] * first_boss_cleared)
         runner.cur_key = ("run", seed)
         runner.acc = {}
-    base = dict(op="reset", **reset_options(seed), labels=False)
+    base = dict(op="reset", **reset_options(seed, game_mode), labels=False)
     history = [row["a"] for row in rows]
     route = deque(args.route or ())
     start_act = observation.act
@@ -158,6 +160,9 @@ def branch_run(args, source, game, dll, dotnet, weights, identity, output_root):
     start = len(rows) + 1
     if args.search is not None and args.search < 1:
         raise ValueError("--search は正の探索予算を指定してください")
+    baseline, history = replay_history(args.replay, header, identity)
+    parent = args.replay.resolve()
+    baseline_header = header if baseline == parent else load_replay(baseline, identity)[0]
     names = Names(game / "res/localization" / args.language, source / "engine/catalog")
     env.DOTNET = dotnet
     with tempfile.TemporaryDirectory() as scratch:
@@ -174,7 +179,7 @@ def branch_run(args, source, game, dll, dotnet, weights, identity, output_root):
             if header["version"] != runner.version:
                 raise ValueError(f"リプレイの重み v{header['version']} が実行する重み v{runner.version} と一致しません")
             observation, changes, searches, fight = play_branch(
-                args, runner, names, header["seed"], rows, frame, settings, run_search.MODE_RUN)
+                args, runner, names, header, rows, frame, settings, run_search.MODE_RUN)
             if observation.done:
                 pending = None
             else:
@@ -188,11 +193,12 @@ def branch_run(args, source, game, dll, dotnet, weights, identity, output_root):
     directory = Path(tempfile.mkdtemp(prefix="branch-", dir=output_root))
     mode = "route" if args.route else "choice" if args.choice else "search" if args.search else "next"
     replay = directory / f"{mode}-{start}.jsonl.gz"
-    parent = args.replay.resolve()
-    previous = header.get("comparison", {})
-    if args.next and previous and previous["step"] < start:
-        comparison = previous
-    else:
+    history = [
+        item if item.get("through", item["step"]) < start else
+        item | {"through": start - 1, "label": item["label"] + "（途中まで）"}
+        for item in history if item["step"] < start
+    ]
+    if not args.next:
         detail = (args.label or "").strip()
         if not detail:
             if args.choice is not None:
@@ -201,17 +207,22 @@ def branch_run(args, source, game, dll, dotnet, weights, identity, output_root):
                 detail = f"指定ルート（{len(args.route)}マス）"
             elif args.search:
                 detail = f"戦闘探索（{args.search}）"
-            else:
-                detail = "AlphaDefectで続行"
-        comparison = {"baseline": str(parent), "step": start, "label": f"#{start} {detail}"}
-    saved = {"seed": header["seed"], "version": header["version"], "identity": identity, "steps": len(rows),
+        history.append({"step": start, "through": max((change["step"] for change in changes), default=start),
+                        "label": f"#{start} {detail}"})
+    label = " / ".join(item["label"] for item in history) or "AlphaDefectで続行"
+    comparison = {"baseline": str(baseline), "interventions": history, "label": label}
+    saved = {"seed": header["seed"], "game_mode": header["game_mode"], "version": header["version"],
+             "identity": identity, "steps": len(rows),
              "floor": int(observation.floor), "act": int(observation.act),
              "win": bool(observation.victory) if observation.done else None,
              "pending": pending, "parent": str(parent), "source": "lab branch", "comparison": comparison}
     save_replay(replay, saved, rows)
     report = {"replay": str(replay.resolve()), "parent": str(parent), "start": start, "choices": changes,
+              "game_mode": saved["game_mode"],
               "win": saved["win"], "act": saved["act"] + 1, "floor": saved["floor"],
-              "next": len(rows) + 1 if pending else None, "label": comparison["label"]}
+              "next": len(rows) + 1 if pending else None, "label": label}
+    if is_original_run(baseline_header):
+        report["original_replay"] = str(baseline)
     if end is not None:
         report.update(hp=end["hp"], max_hp=end["max_hp"], gold=end["gold"])
     if args.search:
