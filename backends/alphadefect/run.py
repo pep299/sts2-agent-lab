@@ -60,12 +60,16 @@ def prepare_mac(source, output, tool, version):
 
 
 def find_dotnet(command):
-    if (path := shutil.which(command)) is None:
-        fallback = Path.home() / ".dotnet/dotnet"
-        if command != "dotnet" or not fallback.is_file():
-            raise FileNotFoundError(f".NET 9 SDK が見つかりません。--dotnet で指定してください: {command}")
+    if path := shutil.which(command):
+        return Path(path).absolute()
+    fallback = Path.home() / ".dotnet/dotnet"
+    if command == "dotnet" and fallback.is_file():
         return fallback.resolve()
-    return Path(path).absolute()
+    if command == "dotnet" and shutil.which("mise"):
+        installed = subprocess.run(["mise", "where", "dotnet@9"], capture_output=True, text=True)
+        if installed.returncode == 0 and (dotnet := Path(installed.stdout.strip()) / "dotnet").is_file():
+            return dotnet
+    raise FileNotFoundError(f".NET 9 SDK が見つかりません。--dotnet で指定してください: {command}")
 
 
 def run_upstream(source, dotnet, tool, arguments):
@@ -116,6 +120,12 @@ def main():
     review.add_argument("--act", type=int, choices=(1, 2, 3))
     review.add_argument("--page", type=int, default=1)
     add_review_output(review)
+    viewer = commands.add_parser("viewer", help="リプレイを判断ごとに見られるチャット表示を生成する")
+    viewer.add_argument("replays", type=Path, nargs="+", help="比較するリプレイの .jsonl.gz ファイル")
+    viewer.add_argument("--out", type=Path, help="既定は現在の Codex タスクの視覚化ディレクトリ")
+    viewer.add_argument("--at", type=int, default=1, help="最初のリプレイで初期表示する判断番号")
+    viewer.add_argument("--language", choices=("jpn", "eng"), default="jpn")
+    viewer.add_argument("--compare", action="store_true", help="分岐とその元のランを切り替えて表示する")
     advance = commands.add_parser("advance", help="1マス進み、次の進路選択か終局で行動列を保存する")
     start = advance.add_mutually_exclusive_group(required=True)
     start.add_argument("replay", type=Path, nargs="?", help="復元元のリプレイ")
@@ -124,6 +134,20 @@ def main():
     advance.add_argument("--to", type=map_coordinate, metavar="行,列", help="最初の移動先を指定する")
     advance.add_argument("--out", type=Path, required=True, help="新しい .jsonl.gz の保存先")
     add_review_output(advance)
+    branch = commands.add_parser("branch", help="任意の判断を復元して確認、変更、または局所探索する")
+    branch.add_argument("replay", type=Path)
+    branch.add_argument("--at", type=int, help="元の判断番号。省略時は停止中の判断")
+    mode = branch.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--inspect", action="store_true", help="候補番号と現在の状態を JSON で表示する")
+    mode.add_argument("--choice", type=int, help="実行する候補番号。1 始まり")
+    mode.add_argument("--route", action="append", type=map_coordinate, metavar="行,列",
+                      help="進む座標。起点から連続するマスを指定順に適用する")
+    mode.add_argument("--search", type=int, metavar="SIMS", help="指定判断から現在の戦闘だけを探索する")
+    mode.add_argument("--next", action="store_true", help="起点からの判断をすべて AlphaDefect に任せる")
+    branch.add_argument("--until", choices=("next-route", "end"), default="end")
+    branch.add_argument("--show", action="store_true", help="変更前と変更後のチャット内ビューアーも出力する")
+    branch.add_argument("--label", help="比較欄に表示する短い介入内容。判断番号は自動で付く")
+    branch.add_argument("--language", choices=("jpn", "eng"), default="jpn")
     args = parser.parse_args()
 
     source = UPSTREAM if args.version == VERSIONS[0] else UPSTREAM / f"game-{args.version}"
@@ -171,14 +195,31 @@ def main():
 
             review_run(args, source, game, dll, dotnet, identity)
             return
-        if args.command == "advance":
+        if args.command == "viewer":
+            sys.path.insert(0, str(source / "python"))
+            from replay_viewer import replay_viewer
+
+            replay_viewer(args, source, game, dll, dotnet, identity)
+            return
+        if args.command in ("advance", "branch"):
+            sys.path[:0] = [str(source / "python"), str(source / "tools/future")]
+            if args.command == "branch" and args.inspect:
+                from branch_run import inspect_branch
+
+                inspect_branch(args, source, game, dll, dotnet, identity)
+                return
             weights = LOCAL / "weights" / WEIGHTS
             if sha256(weights) != WEIGHTS_SHA256:
                 raise ValueError(f"公開重みの SHA-256 が一致しません: {weights}")
-            sys.path[:0] = [str(source / "python"), str(source / "tools/future")]
+            identity["weights_sha256"] = WEIGHTS_SHA256
+            if args.command == "branch":
+                from branch_run import branch_run
+
+                branch_run(args, source, game, dll, dotnet, weights, identity, LOCAL / "results" / "branches")
+                return
             from advance_run import advance_run
 
-            advance_run(args, source, game, dll, dotnet, weights, identity | {"weights_sha256": WEIGHTS_SHA256})
+            advance_run(args, source, game, dll, dotnet, weights, identity)
             return
 
         seeds = UPSTREAM / "seeds/RV1.json"

@@ -47,13 +47,17 @@ def policy_row(runner, observation, target):
     p = runner.torch.softmax(logits[0, :count].double(), -1).numpy()
     row = describe(observation, int(np.argmax(p)), p)
     if target is not None:
-        routes = {tuple(candidate[1][3]): i for i, candidate in enumerate(row["c"])
-                  if candidate[0] == ActionKind.MAP_MOVE}
-        if target not in routes:
-            allowed = "／".join(f"{r},{c}" for r, c in routes) or "なし"
-            raise ValueError(f"行{target[0]}・列{target[1]}には進めません。移動候補 {allowed}")
-        row["a"] = routes[target]
+        row["a"] = route_action(row, target)
     return row
+
+
+def route_action(row, target):
+    routes = {tuple(candidate[1][3]): i for i, candidate in enumerate(row["c"])
+              if candidate[0] == ActionKind.MAP_MOVE}
+    if target not in routes:
+        allowed = "／".join(f"{r},{c}" for r, c in routes) or "なし"
+        raise ValueError(f"行{target[0]}・列{target[1]}には進めません。移動候補 {allowed}")
+    return routes[target]
 
 
 def play_room(runner, names, seed, rows, initial, target):

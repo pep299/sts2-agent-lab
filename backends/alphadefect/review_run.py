@@ -130,9 +130,13 @@ def request(process, op, **fields):
     return process.recv()
 
 
+def reset_options(seed):
+    return dict(mode="run", character="FOOL", ascension=10, seed=seed, snapshots=True,
+                route_summary=True, loop_cut=True, stall_turns=20)
+
+
 def restore(process, seed, rows):
-    return env.parse(request(process, "reset", mode="run", character="FOOL", ascension=10, seed=seed,
-                             snapshots=True, route_summary=True, loop_cut=True, stall_turns=20,
+    return env.parse(request(process, "reset", **reset_options(seed),
                              replay=[row["a"] for row in rows]))
 
 
@@ -318,14 +322,7 @@ def page_indices(rows, floor, act, page, page_size):
     return matches[offset:offset + page_size], pages
 
 
-def describe_step(process, names, observation, row, before, index):
-    selected = row["a"]
-    options = option_labels(names, row, observation)
-    blocked, skipped = [], []
-    if observation.decision == DecisionKind.REWARDS:
-        blocked, skipped = reward_options(process, names, observation, options, selected, before)
-    following = env.parse(request(process, "step", action=selected))
-    after = player_state(process)
+def describe_frame(names, observation, row, before, index):
     hand_tokens = (i for i, (kind, _, zone, *_) in enumerate(observation.tok_ints)
                    if kind == TokenKind.CARD and zone == Zone.HAND)
     hand = [observed_card_name(names, observation, token) + (f"（{cost}）" if cost >= 0 else "")
@@ -340,15 +337,26 @@ def describe_step(process, names, observation, row, before, index):
                 intents[0] += f" {damage}" + (f"×{hits}" if hits > 1 else "")
             enemies.append({"name": label, "hp": enemy["hp"], "max_hp": enemy["m"],
                             "block": enemy["b"], "intents": intents})
-    detail = {
-        "step": index + 1, "kind": DECISIONS[row["d"]], "selected": selected + 1, "options": options,
+    return {
+        "step": index + 1, "kind": DECISIONS[row["d"]], "selected": row["a"] + 1,
+        "options": option_labels(names, row, observation),
         "before": resources(names, before), "hand": hand, "enemies": enemies,
         "turn": row["g"][7] if observation.in_combat else None,
         "energy": row["g"][5] if observation.in_combat else None,
         "block": row.get("pl", {}).get("b", 0),
-        "unavailable_rewards": blocked, "skipped_rewards": skipped,
-        "changes": changes(names, before, after, following.done),
     }
+
+
+def describe_step(process, names, observation, row, before, index):
+    selected = row["a"]
+    detail = describe_frame(names, observation, row, before, index)
+    blocked, skipped = [], []
+    if observation.decision == DecisionKind.REWARDS:
+        blocked, skipped = reward_options(process, names, observation, detail["options"], selected, before)
+    following = env.parse(request(process, "step", action=selected))
+    after = player_state(process)
+    detail.update(unavailable_rewards=blocked, skipped_rewards=skipped,
+                  changes=changes(names, before, after, following.done))
     return detail, following, after
 
 

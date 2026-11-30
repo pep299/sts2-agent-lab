@@ -1,0 +1,332 @@
+<section id="alphadefect-replay-viewer" aria-label="Fool A10 のルート比較">
+  <style>
+    #alphadefect-replay-viewer { display: grid; gap: .85rem; }
+    #alphadefect-replay-viewer .review-heading { display: grid; gap: .2rem; }
+    #alphadefect-replay-viewer .review-controls { display: flex; flex-wrap: wrap; align-items: start; gap: .5rem; }
+    #alphadefect-replay-viewer .review-controls label { display: grid; gap: .15rem; max-width: 100%; min-width: 0; }
+    #alphadefect-replay-viewer .review-controls select { width: 100%; min-width: 0; }
+    #alphadefect-replay-viewer .decision-control { display: grid; gap: .4rem; max-width: 100%; min-width: 0; }
+    #alphadefect-replay-viewer .decision-buttons { display: flex; flex-wrap: wrap; gap: .5rem; }
+    #alphadefect-replay-viewer .review-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr); gap: 1rem; align-items: start; }
+    #alphadefect-replay-viewer figure,
+    #alphadefect-replay-viewer .review-choice { min-width: 0; margin: 0; display: grid; gap: .45rem; }
+    #alphadefect-replay-viewer .review-map { display: block; width: 100%; }
+    #alphadefect-replay-viewer .map-label { fill: var(--foreground); text-anchor: middle; dominant-baseline: central; }
+    #alphadefect-replay-viewer .map-index { fill: var(--muted-foreground); text-anchor: middle; dominant-baseline: central; }
+    #alphadefect-replay-viewer .map-edge { stroke: var(--muted-foreground); stroke-opacity: .62; stroke-width: 1.5; }
+    #alphadefect-replay-viewer .map-route { stroke: var(--viz-series-1); stroke-width: 2.6; }
+    #alphadefect-replay-viewer .map-ahead { stroke: var(--viz-series-1); stroke-opacity: .75; stroke-width: 2.2; stroke-dasharray: 4 3; }
+    #alphadefect-replay-viewer .map-node-label { pointer-events: none; }
+    #alphadefect-replay-viewer .map-node { fill: var(--background); stroke: var(--border); stroke-width: 1.2; }
+    #alphadefect-replay-viewer .map-available { stroke: var(--foreground); stroke-dasharray: 2 2; }
+    #alphadefect-replay-viewer .map-current { fill: var(--accent); stroke: var(--foreground); stroke-width: 2; }
+    #alphadefect-replay-viewer .map-next { fill: var(--accent); stroke: var(--viz-series-1); stroke-width: 2; }
+    #alphadefect-replay-viewer .chosen-row { background: var(--accent); color: var(--accent-foreground); }
+    #alphadefect-replay-viewer .option-name { overflow-wrap: anywhere; }
+    #alphadefect-replay-viewer .option-index { white-space: nowrap; }
+    @media (max-width: 610px) {
+      #alphadefect-replay-viewer .review-layout { grid-template-columns: minmax(0, 1fr); }
+      #alphadefect-replay-viewer figure { grid-row: 2; }
+    }
+  </style>
+  <div class="review-heading">
+    <h2 data-heading></h2>
+    <p class="text-small text-muted" data-run></p>
+  </div>
+  <div class="review-controls">
+    <div data-route-panel hidden>
+      <label class="form-label">ラン<select class="form-select" data-route></select></label>
+    </div>
+    <label class="form-label">フロア<select class="form-select" data-floor></select></label>
+    <div class="decision-control">
+      <label class="form-label">この階の判断<select class="form-select" data-decision></select></label>
+      <div class="decision-buttons" role="group" aria-label="判断の移動">
+        <button class="btn" type="button" data-back>前の判断</button>
+        <button class="btn btn-primary" type="button" data-next>次の判断</button>
+      </div>
+    </div>
+  </div>
+  <div class="review-layout">
+    <figure>
+      <figcaption data-map-title></figcaption>
+      <p data-map-bosses></p>
+      <svg class="review-map" data-map role="img"></svg>
+      <p class="text-small" data-map-location></p>
+      <p class="text-small text-muted">実線は通過済み、破線はこのランで後で通った経路。</p>
+      <p class="text-small text-muted" data-map-legend></p>
+    </figure>
+    <section class="review-choice" aria-label="選択肢">
+      <h3 data-position aria-live="polite"></h3>
+      <p class="tabular-nums" data-stats></p>
+      <p data-relics></p>
+      <p data-potions></p>
+      <details open>
+        <summary class="cursor-interaction" data-deck-label></summary>
+        <p data-deck></p>
+      </details>
+      <p data-hand hidden></p>
+      <p data-enemies hidden></p>
+      <section aria-label="表示のみの報酬" data-reward-panel hidden>
+        <p>表示のみの報酬</p>
+        <ul data-rewards></ul>
+      </section>
+      <p data-chest hidden></p>
+      <section aria-label="選んだ結果" data-result-panel hidden>
+        <p>行動の結果</p>
+        <ul data-results></ul>
+      </section>
+      <table class="table table-sm">
+        <thead><tr><th scope="col">候補</th><th scope="col">合法な行動</th><th scope="col" class="text-end">方策確率</th></tr></thead>
+        <tbody data-options></tbody>
+      </table>
+      <p class="text-small text-muted">確率はリプレイに保存された上位候補のみ表示。</p>
+    </section>
+  </div>
+  <script type="application/json" data-review-json>__ALPHADEFECT_VIEWER_DATA__</script>
+  <script>
+    (() => {
+      const root = document.getElementById("alphadefect-replay-viewer");
+      const pick = key => root.querySelector("[data-" + key + "]");
+      const {runs, words, gameVersion, roomNames} = JSON.parse(pick("review-json").textContent);
+      pick("heading").textContent = "Fool A10 · " + gameVersion;
+      const routeBox = pick("route");
+      routeBox.replaceChildren(...runs.map((run, i) => new Option(run.routeLabel, String(i))));
+      pick("route-panel").hidden = runs.length === 1;
+      const floorBox = pick("floor");
+      const decisionBox = pick("decision");
+      const map = pick("map");
+      const kinds = {Ancient:"古", Monster:"戦", Elite:"精", Unknown:"？", RestSite:"休", Shop:"店", Treasure:"宝", Boss:"ボ", Unassigned:"始"};
+      const names = roomNames;
+      pick("map-legend").textContent = Object.keys(names).map(key => kinds[key] + " " + names[key]).join(" · ");
+      const floorKey = step => step.act + "/" + step.floor;
+      const byFloor = new Map();
+      let currentRun = -1;
+      let data, steps, maps, totalRoutes;
+      let index = 0;
+      let activeFloor;
+
+      function loadRun(run) {
+        currentRun = run;
+        data = runs[run];
+        ({steps, maps} = data);
+        routeBox.value = String(run);
+        byFloor.clear();
+        floorBox.replaceChildren();
+        activeFloor = undefined;
+        let actGroup, lastAct;
+        const starts = maps.map(act => act.initialPosition?.join(","));
+        totalRoutes = maps.map(() => new Set());
+        for (const [i, step] of steps.entries()) {
+          const key = floorKey(step);
+          if (step.act !== lastAct) {
+            actGroup = document.createElement("optgroup");
+            actGroup.label = "Act " + (step.act + 1) + " · " + maps[step.act].title;
+            floorBox.append(actGroup);
+            lastAct = step.act;
+          }
+          if (!byFloor.has(key)) {
+            byFloor.set(key, []);
+            const room = data.roomsVisited[key];
+            actGroup.append(new Option(step.floor + "階" + (room ? " · " + room : ""), key));
+          }
+          byFloor.get(key).push(i);
+          if (step.destination) {
+            const dest = step.destination.join(",");
+            if (starts[step.act]) totalRoutes[step.act].add(starts[step.act] + "/" + dest);
+            starts[step.act] = dest;
+          }
+        }
+        pick("run").textContent = "seed " + data.seed + " · v" + data.checkpoint + " · 全" +
+          data.recordedSteps + "手 · " + data.lastFloor + "階で" + data.outcome;
+      }
+
+      function svg(tag, attrs, content) {
+        const el = document.createElementNS("http://www.w3.org/2000/svg", tag);
+        for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, String(v));
+        if (content !== undefined) el.textContent = content;
+        return el;
+      }
+
+      function drawMap() {
+        const step = steps[index];
+        const {nodes, title, initialPosition, bosses} = maps[step.act];
+        const visited = new Set();
+        const route = new Set();
+        let last = initialPosition?.join(",");
+        if (last) visited.add(last);
+        for (let i = 0; i < index; i++) {
+          const past = steps[i];
+          if (past.act !== step.act || !past.destination) continue;
+          const dest = past.destination.join(",");
+          if (last) route.add(last + "/" + dest);
+          visited.add(dest);
+          last = dest;
+        }
+        const next = step.destination?.join(",");
+        const available = new Set(step.neighbors?.map(node => node.join(",")));
+        const coordinate = key => {
+          const [row, col] = key.split(",");
+          return "行" + row + "・列" + col;
+        };
+        pick("map-title").textContent = "Act " + (step.act + 1) + " · " + title;
+        pick("map-bosses").textContent = "ボス　" + bosses.join(" → ");
+        pick("map-location").textContent = (last ? "現在地 " + coordinate(last) : "Act に入るところ") +
+          (next ? "　→　選んだ進路 " + coordinate(next) : "");
+        const width = Math.max(160, Math.round(map.getBoundingClientRect().width));
+        const rowMax = Math.max(...nodes.map(n => n[0]));
+        const colMax = Math.max(...nodes.map(n => n[1]));
+        const height = 39 + rowMax * 29;
+        const x = col => 31 + ((width - 48) * col) / Math.max(colMax, 1);
+        const y = row => 15 + (rowMax - row) * 29;
+        map.setAttribute("viewBox", "0 0 " + width + " " + height);
+        map.setAttribute("height", String(height));
+        map.setAttribute("aria-label", "Act " + (step.act + 1) + " " + title + " の部屋と接続。ボスは" +
+          bosses.join("、") + "。マップの行番号は下から上へ進みます。");
+        const contents = [];
+        for (let row = 0; row <= rowMax; row++) {
+          contents.push(svg("text", {x:12, y:y(row), class:"map-index text-small", "aria-hidden":"true"}, row));
+        }
+        for (let col = 0; col <= colMax; col++) {
+          contents.push(svg("text", {x:x(col), y:height-6, class:"map-index text-small", "aria-hidden":"true"}, col));
+        }
+        const baseEdges = [];
+        const activeEdges = [];
+        for (const [row, col, , children] of nodes) {
+          for (const child of children) {
+            const edge = row + "," + col + "/" + (row + 1) + "," + child;
+            const played = route.has(edge);
+            const later = totalRoutes[step.act].has(edge);
+            const group = played || later ? activeEdges : baseEdges;
+            group.push(svg("line", {x1:x(col), y1:y(row), x2:x(child), y2:y(row+1), "data-edge":edge,
+              class: played ? "map-route" : later ? "map-ahead" : "map-edge"}));
+          }
+        }
+        contents.push(...baseEdges, ...activeEdges);
+        let bossIndex = 0;
+        for (const [row, col, type] of nodes) {
+          const key = row + "," + col;
+          const label = type === "Boss" ? bosses[bossIndex++] : names[type] || type;
+          const group = svg("g", {"data-tooltip": label + " · 行" + row + "・列" + col +
+            (key === last ? " · 現在地" : key === next ? " · 選んだ進路" :
+              available.has(key) ? " · 選べる進路" : visited.has(key) ? " · 通過済み" : "")});
+          const status = key === last ? " map-current" : key === next ? " map-next" :
+            available.has(key) ? " map-available" : "";
+          const marker = key === last
+            ? svg("rect", {x:x(col)-8, y:y(row)-8, width:16, height:16, rx:2, class:"map-node" + status})
+            : svg("circle", {cx:x(col), cy:y(row), r:8, class:"map-node" + status});
+          group.append(
+            marker,
+            svg("text", {x:x(col), y:y(row)+.5, class:"map-label map-node-label text-small", "aria-hidden":"true"}, kinds[type] || "・")
+          );
+          contents.push(group);
+        }
+        map.replaceChildren(...contents);
+      }
+
+      function optional(key, values, prefix) {
+        const el = pick(key);
+        el.hidden = values.length === 0;
+        el.textContent = prefix + values.join("、");
+      }
+
+      function showList(panel, target, entries) {
+        pick(panel).hidden = entries.length === 0;
+        pick(target).replaceChildren(...entries.map(text => {
+          const item = document.createElement("li");
+          item.textContent = text;
+          return item;
+        }));
+      }
+
+      function render() {
+        const step = steps[index];
+        const labels = ids => (ids ?? []).map(id => words[id]);
+        const key = floorKey(step);
+        floorBox.value = key;
+        if (key !== activeFloor) {
+          const options = byFloor.get(key).map(i => new Option(
+            "#" + (i+1) + " " + steps[i].kind + (steps[i].turn === undefined ? "" : " T" + steps[i].turn),
+            String(i)));
+          decisionBox.replaceChildren(...options);
+          activeFloor = key;
+        }
+        decisionBox.value = String(index);
+        pick("back").disabled = index === 0;
+        pick("next").disabled = index === steps.length - 1;
+        const room = data.roomsVisited[key];
+        pick("position").textContent = "#" + (index + 1) + " · " + step.floor + "階 · " +
+          (room ? room + " · " : "") + step.kind +
+          (step.turn === undefined ? "" : " T" + step.turn);
+        pick("stats").textContent = "HP " + step.hp + "/" + step.maxHp + " · " + step.gold + "G" +
+          (step.energy === undefined ? "" : " · エナジー " + step.energy + " · ブロック " + step.block);
+        const [deck, relics, potions, slots] = data.loadouts[step.loadout];
+        pick("relics").textContent = "レリック　" + (relics.length ? relics.join("、") : "なし");
+        pick("potions").textContent = "ポーション " + potions.length + "/" + slots +
+          "　" + (potions.length ? potions.join("、") : "なし");
+        pick("deck-label").textContent = "デッキ " + deck.reduce((count, [, copies]) => count + copies, 0) + "枚";
+        pick("deck").textContent = deck.map(([label, copies]) => label + (copies > 1 ? " ×" + copies : "")).join("、");
+        optional("hand", labels(step.hand), "手札　");
+        optional("enemies", labels(step.enemies), "敵　");
+        const chest = labels(step.chest);
+        optional("chest", chest, "宝箱の中身　");
+        showList("reward-panel", "rewards", labels(step.unavailable));
+        showList("result-panel", "results", [
+          ...labels(step.results).filter(text => !step.destination || !chest.includes(text)),
+          ...labels(step.skipped).map(text => "見送り " + text)
+        ]);
+        const candidates = step.options.map(([word, probability], i) => {
+          const row = document.createElement("tr");
+          const selected = i === step.selected;
+          if (selected) row.className = "chosen-row";
+          const number = document.createElement("th");
+          number.scope = "row";
+          number.className = "option-index";
+          number.textContent = (i + 1) + (selected ? " ✓" : "");
+          if (selected) number.setAttribute("aria-label", "候補 " + (i + 1) + " を選択");
+          const n = row.insertCell();
+          n.className = "option-name";
+          n.textContent = words[word];
+          const p = row.insertCell();
+          p.className = "text-end tabular-nums";
+          p.textContent = probability === null ? "未記録" : (probability * 100).toFixed(1) + "%";
+          row.prepend(number);
+          return row;
+        });
+        pick("options").replaceChildren(...candidates);
+        drawMap();
+      }
+
+      function select(i) {
+        index = Math.max(0, Math.min(steps.length - 1, i));
+        render();
+        window.openai?.setWidgetState?.({modelContent: {seed: data.seed, step: index + 1,
+          route: data.routeLabel, act: steps[index].act + 1, floor: steps[index].floor},
+          privateContent: {run: currentRun, index}})?.catch(() => {});
+      }
+
+      pick("back").addEventListener("click", () => select(index - 1));
+      pick("next").addEventListener("click", () => select(index + 1));
+      floorBox.addEventListener("change", () => select(byFloor.get(floorBox.value)[0]));
+      decisionBox.addEventListener("change", () => select(Number(decisionBox.value)));
+      routeBox.addEventListener("change", () => {
+        const key = floorKey(steps[index]);
+        loadRun(Number(routeBox.value));
+        select(byFloor.get(key)?.[0] ?? 0);
+      });
+      function useState(state) {
+        const savedRun = state?.privateContent?.run;
+        const run = Number.isInteger(savedRun) && runs[savedRun] ? savedRun : 0;
+        if (currentRun !== run) loadRun(run);
+        const candidate = state?.privateContent?.index;
+        index = Number.isInteger(candidate) && candidate >= 0 && candidate < steps.length ? candidate : data.startAt;
+        render();
+      }
+      window.addEventListener("openai:set_globals", event => {
+        const state = event.detail?.globals?.widgetState;
+        if (state) useState(state);
+      });
+      useState(window.openai?.widgetState);
+      new ResizeObserver(drawMap).observe(map.parentElement);
+    })();
+  </script>
+</section>
