@@ -5,7 +5,7 @@ import sys
 import tempfile
 import unittest
 
-from mentor_chat import Session
+from backends.mentor_simulator.session import Session
 
 
 class SessionTests(unittest.TestCase):
@@ -86,7 +86,7 @@ class SessionTests(unittest.TestCase):
             session.save(saved)
             script = """
 import json, sys
-from mentor_chat import Session
+from backends.mentor_simulator.session import Session
 s = Session.load(sys.argv[1])
 print(json.dumps({'steps': len(s.history), 'view': s.observe(),
                   'config': s.config, 'rng': s.rm.rng_counters()}, sort_keys=True))
