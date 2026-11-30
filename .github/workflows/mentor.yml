@@ -13,8 +13,6 @@ jobs:
   policy:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
-    env:
-      MENTOR_CONFIG: config/mentor.example.toml
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - run: make mentor-deps
@@ -35,6 +33,5 @@ jobs:
           CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
           CARGO_PROFILE_RELEASE_OPT_LEVEL: '1'
         run: make mentor-build
-      - run: make mentor-test
       - name: Test Mentor simulator sessions
         run: PYTHONPATH=local/mentor python3 -B -m unittest discover -s backends/mentor_simulator/tests

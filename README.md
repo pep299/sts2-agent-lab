@@ -4,19 +4,5 @@ Slay the Spire 2のAIエージェント開発に向けた調査・実験。
 
 [比較・分析用の補完ログ](data/spire-codex/README.md)は `data/spire-codex/*.jsonl` に置く。各ログ内に元ログの所在と補完値の出所を記録する。
 
-[実ゲームheadless実行器](backends/native_headless/README.md)と、[MentorのDLLホスト](external/spire-mentor/sts2-pycli/README.md)を扱う。Mentorのソースは`external/spire-mentor`で管理する。
-
-Mentorの推論拡張を手元で作る場合は`make mentor-deps mentor-build`、確認済み拡張があれば設定の`paths.extension`へ指定する。方策の設定例は`config/mentor.example.toml`。
-
-[AlphaDefectの評価と戦闘分岐](backends/alphadefect/README.md)は`make alphadefect-deps`で取得できる。Foolの通常A10をv0.113.1とv0.114.0で実行する。
-
-[MentorのRustシミュレータ](backends/mentor_simulator/README.md)は、このリポジトリから直接起動し、ランの行動記録・保存・再開・分岐に使える。
-
-```bash
-python3 -m agents.mentor --help
-python3 backends/native_headless/src/batch.py --help
-```
-
-nativeの`--policy-command`へ`python3 -m agents.mentor`を指定して接続する。`--policy-command`は最後に置き、その後ろへ方策の引数を渡す。実行時のログ・ゲーム資産は`local/`に保存する。
-
-nativeのイベント回帰検証は`python3 tests/events/run.py --case <case名> --output local/events/<実行名>`で実行する。固定条件と期待する分岐は`tests/events/cases.json`にある。
+- [AlphaDefect](backends/alphadefect/README.md)で、実機のプレイを記録し、同じ局面を再生して別の一手と結果を比較する。実機の記録は v0.114.0 の Fool の単独・通常ランが対象。公開重みを使った Fool A10 の評価は v0.113.1 と v0.114.0 に対応する。依存の取得は `make alphadefect-deps`。
+- [Mentor の Rust シミュレータ](backends/mentor_simulator/README.md)は、ゲーム DLL なしで起動できる。人間やチャットで選んだ行動を `Session` で実行し、ランを記録・保存・再開・分岐する。Python 拡張の準備は `make mentor-deps mentor-build`。
