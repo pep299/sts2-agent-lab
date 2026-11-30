@@ -10,7 +10,7 @@ Mentorの推論拡張を手元で作る場合は`make mentor-deps mentor-build`�
 
 [AlphaDefectの評価と戦闘分岐](backends/alphadefect/README.md)は`make alphadefect-deps`で取得できる。Foolの通常A10をv0.113.1とv0.114.0で実行する。
 
-ChatでRustシミュレータを操作する方法は[Chat利用手順](chat/README.md)を参照。取得先を一度登録すると「gh artifactからパッケージ取得してラン開始」で起動する。既定値はv0.113.0・アイアンクラッド・A10・ランダムseedで、指定した項目だけ上書きする。GitHub Actionsの`mentor-chat` artifactにPython拡張・手順・保存と分岐の補助・対象版の説明データを同梱する。
+[MentorのRustシミュレータ](backends/mentor_simulator/README.md)は、このリポジトリから直接起動し、ランの行動記録・保存・再開・分岐に使える。
 
 ```bash
 python3 -m agents.mentor --help
