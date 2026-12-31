@@ -1,13 +1,32 @@
+import gzip
+import json
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from review_run import is_original_run, replay_history, unavailable_shop_items
+from review_run import is_original_run, load_replay, replay_history, unavailable_shop_items
 from sts2env.protocol import DecisionKind
 
 
 class ReviewRunTest(unittest.TestCase):
+    def test_evaluation_manifest_applies_to_flat_and_experiment_replays(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "manifest.json").write_text(json.dumps({"mode": "dread", "game_version": "v0.114.0"}))
+            for experiment in ("", "abc"):
+                path = root / "replays" / experiment / "run.jsonl.gz"
+                path.parent.mkdir(parents=True)
+                header = {"steps": 1}
+                if experiment:
+                    header["experiment_id"] = experiment
+                with gzip.open(path, "wt") as stream:
+                    print(json.dumps(header), "{}", sep="\n", file=stream)
+                self.assertEqual(load_replay(path, {})[0]["game_mode"], "dread")
+                with self.assertRaisesRegex(ValueError, "game_version"):
+                    load_replay(path, {"game_version": "v0.113.1"})
+
     def test_legacy_nested_branches_resolve_to_unmodified_evaluation(self):
         root = Path("/runs/original.jsonl.gz").resolve()
         first = Path("/runs/choice-22.jsonl.gz").resolve()
