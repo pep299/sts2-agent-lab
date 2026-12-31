@@ -17,7 +17,7 @@ from sts2rl.replay import describe
 
 from review_run import (
     ROOMS, Names, describe_frame, describe_step, is_original_run, load_replay, player_state,
-    recorded_map, replay_history, request, restore, verify_frame,
+    evaluation_dir, recorded_map, replay_history, request, restore, verify_frame,
 )
 
 
@@ -171,7 +171,8 @@ def replay_viewer(args, source, game, dll, dotnet, identity):
                 header, rows = load_replay(path, identity)
                 label = header.get("comparison", {}).get("label")
                 if not label:
-                    label = path.parent.parent.name if path.parent.name == "replays" else path.name.removesuffix(".jsonl.gz")
+                    directory = evaluation_dir(path, header)
+                    label = directory.name if directory else path.name.removesuffix(".jsonl.gz")
                 yield header, rows, label
 
         records = recordings()

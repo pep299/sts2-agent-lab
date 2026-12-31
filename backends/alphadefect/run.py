@@ -79,7 +79,28 @@ def run_upstream(source, dotnet, tool, arguments):
     # 上流クライアントの既定パスは ~/.dotnet/dotnet。
     env.DOTNET = dotnet
     sys.argv = [str(tool), *map(str, arguments)]
-    runpy.run_path(str(tool), run_name="__main__")
+    if tool.name != "run_search.py":
+        return runpy.run_path(str(tool), run_name="__main__")
+
+    # 上流の実験記録は env.DOTNET を参照せず、固定パスの実行ファイルをハッシュする。
+    sys.path.insert(0, str(tool.parent))
+    import run_provenance
+
+    with tempfile.TemporaryDirectory() as directory:
+        runtime = Path(directory) / ".dotnet" / "dotnet"
+        runtime.parent.mkdir()
+        runtime.symlink_to(dotnet)
+
+        class ExperimentPath(Path):
+            @classmethod
+            def home(cls):
+                return Path(directory)
+
+        run_provenance.Path = ExperimentPath
+        try:
+            runpy.run_path(str(tool), run_name="__main__")
+        finally:
+            run_provenance.Path = Path
 
 
 def add_review_output(parser):

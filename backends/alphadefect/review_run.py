@@ -482,14 +482,23 @@ def print_text(report, next_page=None):
         print(f"\n続き {continuation}")
 
 
+def evaluation_dir(path, header):
+    directory = path.parent
+    if directory.parent.name == "replays" and header.get("experiment_id"):
+        if directory.name != header["experiment_id"]:
+            raise ValueError("リプレイの実験 ID と保存先が一致しません")
+        directory = directory.parent
+    return directory.parent if directory.name == "replays" else None
+
+
 def load_replay(path, identity):
     with gzip.open(path, "rt", encoding="utf-8") as replay:
         header, *rows = map(json.loads, replay)
     if not rows or header.get("steps") != len(rows):
         raise ValueError("リプレイの判断数がヘッダーと一致しません")
-    manifest = path.parent.parent / "manifest.json"
+    directory = evaluation_dir(path, header)
     metadata_sources = [header.get("identity", {})]
-    if path.parent.name == "replays" and manifest.is_file():
+    if directory and (manifest := directory / "manifest.json").is_file():
         manifest_data = json.loads(manifest.read_text(encoding="utf-8"))
         metadata_sources.append(manifest_data)
         if "mode" in manifest_data:
